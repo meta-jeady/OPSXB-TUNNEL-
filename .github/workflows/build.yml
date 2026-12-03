@@ -34,7 +34,6 @@ jobs:
           flutter create . --org com.kco4p --project-name kco4p_vpn --platforms=android
           flutter pub get
 
-      # === FIX AUTOMATIQUE DES 3 ERREURS ===
       - name: Fix Dart type errors (Socket / Uint8List / allowInvalid)
         run: |
           python3 << 'PY'
@@ -42,45 +41,30 @@ jobs:
           p = pathlib.Path("lib/main.dart")
           txt = p.read_text()
 
-          # 1. Ligne 856 : StreamLink<Uint8List> -> StreamLink<List<int>>
-          txt = txt.replace("StreamLink<Uint8List>", "StreamLink<List<int>>")
-          txt = txt.replace("StreamLink<Uint8List >", "StreamLink<List<int>>")
+          # 1. Enlève le helper cassé du patch précédent
+          txt = re.sub(r"// Helper ajouté par le patch CI.*?extension StreamLinkHelper.*?\{.*?\}\s*\}", "", txt, flags=re.DOTALL)
+          txt = re.sub(r"extension StreamLinkHelper.*?\{.*?\}\s*\}", "", txt, flags=re.DOTALL)
 
-          # 2. Ligne 824 : enlève allowInvalid: true qui n'existe pas
+          # 2. Enlève les conversions cassées StreamLink.fromStream(...)
+          txt = re.sub(r"StreamLink<List<int>>\.fromStream\(([^)]+)\)", r"\1", txt)
+          txt = re.sub(r"StreamLink<Uint8List>\.fromStream\(([^)]+)\)", r"\1", txt)
+
+          # 3. Corrige allowInvalid (ligne 824)
           txt = re.sub(r",\s*allowInvalid\s*:\s*true", "", txt)
           txt = re.sub(r"allowInvalid\s*:\s*true\s*,", "", txt)
           txt = re.sub(r"allowInvalid\s*:\s*true", "", txt)
 
-          # 3. Ligne 726 + 856 : convertit Socket / Stream en StreamLink<List<int>>
-          # remoteReader.attachPipeFlow(localClient, -> remoteReader.attachPipeFlow(StreamLink<List<int>>.fromStream(localClient),
-          # reader.attachPipeFlow(someChannel, -> reader.attachPipeFlow(StreamLink<List<int>>.fromStream(someChannel),
-          txt = re.sub(
-              r"(\.attachPipeFlow\()(\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*,",
-              r"\1\2StreamLink<List<int>>.fromStream(\3),",
-              txt
-          )
-
-          # 4. Ajoute le helper fromStream si pas déjà présent
-          if "StreamLinkHelper" not in txt:
-              helper = """
-          // Helper ajouté par le patch CI
-          extension StreamLinkHelper on StreamLink<List<int>> {
-            static StreamLink<List<int>> fromStream(dynamic s) {
-              if (s is StreamLink<List<int>>) return s;
-              if (s is Stream<List<int>>) return StreamLink<List<int>>.fromStream(s);
-              try {
-                final stream = (s as dynamic).stream as Stream<List<int>>;
-                return StreamLink<List<int>>.fromStream(stream);
-              } catch (_) {
-                return StreamLink<List<int>>.fromStream(Stream<List<int>>.empty());
-              }
-            }
-          }
-          """
-              txt = txt.rstrip() + "\n" + helper
+          # 4. Change attachPipeFlow pour accepter dynamic
+          txt = txt.replace("StreamLink<Uint8List>", "dynamic")
+          txt = txt.replace("StreamLink<List<int>>", "dynamic")
+          txt = txt.replace("StreamLink <Uint8List>", "dynamic")
+          txt = txt.replace("StreamLink <List<int>>", "dynamic")
+          txt = re.sub(r"(attachPipeFlow\s*\(\s*)StreamLink<[^>]+>", r"\1dynamic", txt)
+          txt = re.sub(r"(attachPipeFlow\s*\(\s*)StreamLink\s*<[^>]+>", r"\1dynamic", txt)
+          txt = re.sub(r"(attachPipeFlow\s*\(\s*)Uint8List", r"\1dynamic", txt)
 
           p.write_text(txt)
-          print("Patch appliqué : 3 erreurs corrigées")
+          print("Patch v3 appliqué : attachPipeFlow en dynamic, allowInvalid enlevé")
           PY
 
       # === Forcer le nom "XB TUNNEL" ===
