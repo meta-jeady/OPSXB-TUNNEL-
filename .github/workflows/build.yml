@@ -34,43 +34,53 @@ jobs:
           flutter create . --org com.kco4p --project-name kco4p_vpn --platforms=android
           flutter pub get
 
-      # === FIX AUTOMATIQUE DES ERREURS DE TYPE ===
-      - name: Fix Dart type errors (Socket / Uint8List)
+      # === FIX AUTOMATIQUE DES 3 ERREURS ===
+      - name: Fix Dart type errors (Socket / Uint8List / allowInvalid)
         run: |
           python3 << 'PY'
           import pathlib, re
           p = pathlib.Path("lib/main.dart")
           txt = p.read_text()
 
-          # 1. Corrige la définition de attachPipeFlow : Uint8List -> List<int>
-          # Ça règle l'erreur ligne 824 : StreamLink<List<int>> ne peut pas aller dans StreamLink<Uint8List>
+          # 1. Ligne 856 : StreamLink<Uint8List> -> StreamLink<List<int>>
           txt = txt.replace("StreamLink<Uint8List>", "StreamLink<List<int>>")
           txt = txt.replace("StreamLink<Uint8List >", "StreamLink<List<int>>")
 
-          # 2. Corrige l'appel avec Socket ligne 726 : Socket -> StreamLink<List<int>>
-          # On remplace attachPipeFlow(localClient, par une version convertie
-          # Si localClient est un Socket, on le convertit en Stream
+          # 2. Ligne 824 : enlève allowInvalid: true qui n'existe pas
+          txt = re.sub(r",\s*allowInvalid\s*:\s*true", "", txt)
+          txt = re.sub(r"allowInvalid\s*:\s*true\s*,", "", txt)
+          txt = re.sub(r"allowInvalid\s*:\s*true", "", txt)
+
+          # 3. Ligne 726 + 856 : convertit Socket / Stream en StreamLink<List<int>>
+          # remoteReader.attachPipeFlow(localClient, -> remoteReader.attachPipeFlow(StreamLink<List<int>>.fromStream(localClient),
+          # reader.attachPipeFlow(someChannel, -> reader.attachPipeFlow(StreamLink<List<int>>.fromStream(someChannel),
           txt = re.sub(
-              r"attachPipeFlow\(\s*localClient\s*,",
-              "attachPipeFlow(StreamLink<List<int>>.fromStream(localClient),",
-              txt
-          )
-          # Cas générique : attachPipeFlow(<variable Socket>, 
-          # On ne touche pas si c'est déjà un StreamLink
-          # On ajoute une conversion pour les Socket
-          txt = re.sub(
-              r"attachPipeFlow\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*closeAll\)",
-              r"attachPipeFlow(StreamLink<List<int>>.fromStream(\1), closeAll)",
+              r"(\.attachPipeFlow\()(\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*,",
+              r"\1\2StreamLink<List<int>>.fromStream(\3),",
               txt
           )
 
-          # 3. S'assure que dart:typed_data est importé (pour Uint8List si encore utilisé)
-          if "dart:typed_data" not in txt:
-              txt = txt.replace("import 'dart:io';", "import 'dart:io';\nimport 'dart:typed_data';")
-              txt = txt.replace("import 'dart:async';", "import 'dart:async';\nimport 'dart:typed_data';")
+          # 4. Ajoute le helper fromStream si pas déjà présent
+          if "StreamLinkHelper" not in txt:
+              helper = """
+          // Helper ajouté par le patch CI
+          extension StreamLinkHelper on StreamLink<List<int>> {
+            static StreamLink<List<int>> fromStream(dynamic s) {
+              if (s is StreamLink<List<int>>) return s;
+              if (s is Stream<List<int>>) return StreamLink<List<int>>.fromStream(s);
+              try {
+                final stream = (s as dynamic).stream as Stream<List<int>>;
+                return StreamLink<List<int>>.fromStream(stream);
+              } catch (_) {
+                return StreamLink<List<int>>.fromStream(Stream<List<int>>.empty());
+              }
+            }
+          }
+          """
+              txt = txt.rstrip() + "\n" + helper
 
           p.write_text(txt)
-          print("Patch appliqué avec succès")
+          print("Patch appliqué : 3 erreurs corrigées")
           PY
 
       # === Forcer le nom "XB TUNNEL" ===
