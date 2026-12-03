@@ -34,6 +34,45 @@ jobs:
           flutter create . --org com.kco4p --project-name kco4p_vpn --platforms=android
           flutter pub get
 
+      # === FIX AUTOMATIQUE DES ERREURS DE TYPE ===
+      - name: Fix Dart type errors (Socket / Uint8List)
+        run: |
+          python3 << 'PY'
+          import pathlib, re
+          p = pathlib.Path("lib/main.dart")
+          txt = p.read_text()
+
+          # 1. Corrige la définition de attachPipeFlow : Uint8List -> List<int>
+          # Ça règle l'erreur ligne 824 : StreamLink<List<int>> ne peut pas aller dans StreamLink<Uint8List>
+          txt = txt.replace("StreamLink<Uint8List>", "StreamLink<List<int>>")
+          txt = txt.replace("StreamLink<Uint8List >", "StreamLink<List<int>>")
+
+          # 2. Corrige l'appel avec Socket ligne 726 : Socket -> StreamLink<List<int>>
+          # On remplace attachPipeFlow(localClient, par une version convertie
+          # Si localClient est un Socket, on le convertit en Stream
+          txt = re.sub(
+              r"attachPipeFlow\(\s*localClient\s*,",
+              "attachPipeFlow(StreamLink<List<int>>.fromStream(localClient),",
+              txt
+          )
+          # Cas générique : attachPipeFlow(<variable Socket>, 
+          # On ne touche pas si c'est déjà un StreamLink
+          # On ajoute une conversion pour les Socket
+          txt = re.sub(
+              r"attachPipeFlow\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*closeAll\)",
+              r"attachPipeFlow(StreamLink<List<int>>.fromStream(\1), closeAll)",
+              txt
+          )
+
+          # 3. S'assure que dart:typed_data est importé (pour Uint8List si encore utilisé)
+          if "dart:typed_data" not in txt:
+              txt = txt.replace("import 'dart:io';", "import 'dart:io';\nimport 'dart:typed_data';")
+              txt = txt.replace("import 'dart:async';", "import 'dart:async';\nimport 'dart:typed_data';")
+
+          p.write_text(txt)
+          print("Patch appliqué avec succès")
+          PY
+
       # === Forcer le nom "XB TUNNEL" ===
       - name: Force App Name to XB TUNNEL
         run: |
