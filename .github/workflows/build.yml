@@ -41,30 +41,54 @@ jobs:
           p = pathlib.Path("lib/main.dart")
           txt = p.read_text()
 
-          # 1. Enlève le helper cassé du patch précédent
+          # 1. Enlève le helper cassé + les conversions cassées
           txt = re.sub(r"// Helper ajouté par le patch CI.*?extension StreamLinkHelper.*?\{.*?\}\s*\}", "", txt, flags=re.DOTALL)
           txt = re.sub(r"extension StreamLinkHelper.*?\{.*?\}\s*\}", "", txt, flags=re.DOTALL)
-
-          # 2. Enlève les conversions cassées StreamLink.fromStream(...)
           txt = re.sub(r"StreamLink<List<int>>\.fromStream\(([^)]+)\)", r"\1", txt)
           txt = re.sub(r"StreamLink<Uint8List>\.fromStream\(([^)]+)\)", r"\1", txt)
 
-          # 3. Corrige allowInvalid (ligne 824)
+          # 2. Corrige allowInvalid (ligne 824)
           txt = re.sub(r",\s*allowInvalid\s*:\s*true", "", txt)
           txt = re.sub(r"allowInvalid\s*:\s*true\s*,", "", txt)
           txt = re.sub(r"allowInvalid\s*:\s*true", "", txt)
 
-          # 4. Change attachPipeFlow pour accepter dynamic
-          txt = txt.replace("StreamLink<Uint8List>", "dynamic")
-          txt = txt.replace("StreamLink<List<int>>", "dynamic")
-          txt = txt.replace("StreamLink <Uint8List>", "dynamic")
-          txt = txt.replace("StreamLink <List<int>>", "dynamic")
-          txt = re.sub(r"(attachPipeFlow\s*\(\s*)StreamLink<[^>]+>", r"\1dynamic", txt)
-          txt = re.sub(r"(attachPipeFlow\s*\(\s*)StreamLink\s*<[^>]+>", r"\1dynamic", txt)
-          txt = re.sub(r"(attachPipeFlow\s*\(\s*)Uint8List", r"\1dynamic", txt)
+          # 3. Cast les appels attachPipeFlow
+          txt = txt.replace("attachPipeFlow(localClient,", "attachPipeFlow(localClient as dynamic,")
+          txt = txt.replace("attachPipeFlow(someChannel,", "attachPipeFlow(someChannel as dynamic,")
+          txt = txt.replace("attachPipeFlow( localClient,", "attachPipeFlow(localClient as dynamic,")
+          txt = txt.replace("attachPipeFlow( someChannel,", "attachPipeFlow(someChannel as dynamic,")
+
+          def cast_call(m):
+              prefix = m.group(1)
+              var = m.group(2)
+              if "as dynamic" in m.group(0):
+                  return m.group(0)
+              return f"{prefix}{var} as dynamic,"
+
+          txt = re.sub(
+              r"(\.attachPipeFlow\(\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*,",
+              cast_call,
+              txt
+          )
+
+          # 4. Change la définition de attachPipeFlow en dynamic
+          lines = txt.split("\n")
+          new_lines = []
+          for line in lines:
+              if "attachPipeFlow" in line and ("void" in line or "Future" in line or "StreamLink" in line) and "(" in line:
+                  line = line.replace("StreamLink<Uint8List>", "dynamic")
+                  line = line.replace("StreamLink<List<int>>", "dynamic")
+                  line = re.sub(r"StreamLink<[^>]+>", "dynamic", line)
+                  if "attachPipeFlow" in line:
+                      line = re.sub(r"Uint8List", "dynamic", line)
+              new_lines.append(line)
+          txt = "\n".join(new_lines)
+
+          txt = re.sub(r"(void\s+attachPipeFlow\s*\(\s*)StreamLink<[^>]+>", r"\1dynamic", txt)
+          txt = re.sub(r"(Future<[^>]+>\s+attachPipeFlow\s*\(\s*)StreamLink<[^>]+>", r"\1dynamic", txt)
 
           p.write_text(txt)
-          print("Patch v3 appliqué : attachPipeFlow en dynamic, allowInvalid enlevé")
+          print("Patch v4 appliqué : cast as dynamic sur les appels attachPipeFlow")
           PY
 
       # === Forcer le nom "XB TUNNEL" ===
